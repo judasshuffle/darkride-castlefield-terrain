@@ -1,0 +1,8 @@
+{
+  "segments": 483,
+  "max_grade_percent": 67.83643684322269,
+  "segments_above_2_percent": 128,
+  "segments_above_5_percent": 71,
+  "largest_map_vertex_turn_degrees": 8.577631989803027,
+  "note": "OSM points are a rough plan, and estimated heights are not surveyed. Vertex angles do not directly measure a smoothed curve radius."
+}

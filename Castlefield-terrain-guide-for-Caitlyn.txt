@@ -1,0 +1,411 @@
+CASTLEFIELD, MANCHESTER: REAL MAPS TO DARKRIDE TERRAIN
+Technical handoff for Caitlyn and her AI
+Prepared 27 November 2026 from Dan's actual generation scripts and saved assets.
+
+READ THIS FIRST
+==============
+We built an approximately one-mile-wide square of Castlefield using Darkride's
+native editable Terrain entities. We combined real ground elevations from an
+Environment Agency LiDAR Digital Terrain Model (DTM) with OpenStreetMap vectors.
+Python converted those sources into native .terrain assets and map masks.
+No viewer modifications were needed for this content-generation workflow.
+
+There are THREE different things people might call the "texture/depth map":
+1. A floating-point GeoTIFF of elevations in metres: the actual terrain shape.
+2. A coloured PNG guide drawn from OSM: blue waterways, green parks/grass,
+   dark grey roads, grey background and rust-coloured railway guides.
+3. Material IDs and paint masks in Darkride's native terrain asset, selecting
+   tiled grass/rock/gravel/mud materials. These provide the in-world surface.
+The guide PNG is not a satellite photograph. We did not extract Google's 3D city.
+
+The result is a geographically informed blockout, not an engineering survey.
+Canal depths, some widths, building heights and rail deck elevations are estimates.
+Do not present this prototype as a surveyed reconstruction of Manchester.
+
+1. LOCATION, SIZE AND COORDINATES
+================================
+Reference landmark: Castlefield Viaduct, Manchester.
+Geographic centre used by the OSM scripts:
+  latitude 53.4752003, longitude -2.2546817, WGS84 degrees.
+
+LiDAR download centre used by the fetch script:
+  Easting 383194 m, Northing 397638 m, British National Grid (EPSG:27700).
+  Half-width 805 m; total footprint 1610 x 1610 metres.
+  A statute mile is 1609.344 m, so 1610 m is our rounded working size.
+  It is one mile across EACH side, not a one-mile radius.
+
+Actual saved GeoTIFF:
+  castlefield-dtm-1m.tif
+  width/height: 1610 x 1610 pixels; 32-bit floating-point heights.
+  pixel spacing: 1 m east-west and 1 m north-south.
+  top-left corner: E 382389, N 398443; rows run southward.
+  bottom-right corner: E 383999, N 396833.
+  recorded height range in this particular crop: 19.857 to 44.769 metres.
+  NoData sentinel in its metadata: approximately -3.402823466e38.
+
+The original small-area OSM-to-metre conversion was approximate:
+  x = (longitude - longitude0) * 111320 * cos(latitude0 in radians)
+  z = -(latitude - latitude0) * 111320
+  imageColumn = x + 805
+  imageRow    = z + 805
+Thus +X is east and +Z is south; Darkride +Y is up.
+All geometry, masks and railway guides used that same convention.
+
+IMPORTANT IMPROVEMENT FOR A NEW PROJECT:
+Reproject OSM coordinates to EPSG:27700 and use the GeoTIFF's actual geotransform
+for indexing. Rasterio/GDAL plus pyproj can do this. The original workflow used
+the small-area approximation above, so do not claim sub-metre registration.
+Neither the approximate centre nor any domain entity ID is universal.
+
+2. ACTUAL SOURCE DATA
+====================
+A. Environment Agency LiDAR Composite DTM, 1 m, 2022 composite
+  Catalogue: https://environment.data.gov.uk/dataset/13787b9a-26a4-4775-8523-806d13af58fc
+  Alternative catalogue:
+  https://www.data.gov.uk/dataset/01b3ee39-da3f-47b6-83da-dc98e73a461f/lidar-composite-dtm-2022-1m
+  WCS endpoint recorded in our acquisition script:
+  https://environment.data.gov.uk/spatialdata/lidar-composite-digital-terrain-model-dtm-1m-2022/wcs
+
+The GetCoverage request used:
+  service=WCS
+  version=2.0.1
+  request=GetCoverage
+  coverageId=13787b9a-26a4-4775-8523-806d13af58fc__Lidar_Composite_Elevation_DTM_1m
+  format=image/tiff
+  subset=E(382389,383999)
+  subset=N(396833,398443)
+
+Use a list of query-parameter pairs so BOTH subset parameters survive. Validate
+the HTTP status AND TIFF signature; a WCS error can otherwise be saved as a .tif.
+Coverage names/endpoints are historical acquisition details and may change.
+The 2022 product is a composite of surveys, not a photograph captured on one date.
+A DTM is intended to represent ground. It is not a complete set of buildings or
+bridge decks, and urban/water/bridge artefacts still need inspection.
+
+B. OpenStreetMap vector extract
+  Saved file actually consumed by our generators: castlefield-osm.xml.
+  Its own XML bounds are:
+    minlat=53.4680, minlon=-2.2668, maxlat=53.4824, maxlon=-2.2425.
+  Its metadata identifies the OpenStreetMap API/cgimap generator.
+  Contents: 48,259 nodes, 9,581 ways and 484 relations.
+  A reproducible small-area map endpoint pattern is:
+    https://api.openstreetmap.org/api/0.6/map?bbox=-2.2668,53.4680,-2.2425,53.4824
+
+Historical fetch-castlefield.py also contains an Overpass JSON request using
+https://overpass.kumi.systems/api/interpreter. That request is NOT the XML input
+expected by the later scripts. Do not run the JSON acquisition and assume it
+has produced castlefield-osm.xml; obtain/convert the correct input deliberately.
+The XML extract also contains building footprints used for the later blockout.
+
+Source credit to carry with shared work/data:
+  Contains Environment Agency LiDAR data; see the product's Open Government
+  Licence information and attribution statement at the catalogue above.
+  Copyright OpenStreetMap contributors; data available under the ODbL:
+    https://www.openstreetmap.org/copyright
+    https://opendatacommons.org/licenses/odbl/1-0/
+Keep source attribution and applicable licence information with redistributed
+data and derived work. The kit does not include Darkride's bundled texture files.
+
+3. CREATING THE COLOURED MAP AND FEATURE MASKS
+============================================
+make-map-preview.py reads OSM nodes/ways and draws a diagnostic PNG with Pillow.
+The base is a grey elevation-derived shade. OSM features are drawn over it:
+  parks/grass: #82aa72
+  roads:      #555c62
+  water:      #468fc0
+  rail guide: #bd6741
+
+The main tag rules used in the prototype:
+  Green polygons: leisure=park/garden/nature_reserve, or
+                  landuse=grass/recreation_ground/forest.
+  Roads: ways carrying a highway tag, drawn as 4 m-wide guide lines.
+  Water polygons: natural=water or waterway=riverbank/dock, when closed.
+  Water lines: waterway=canal/river/stream; 8 m wide, or 3 m for streams.
+  Railway guide: railway=rail/light_rail/tram/disused/abandoned.
+
+These are visualisation defaults, not measured widths. The early pilot detected
+colours in this PNG to classify its 256 m crop. The improved paint and full-mile
+generators rasterised feature masks directly from OSM instead. Direct masks are
+better because roads or rail lines drawn over water can hide its blue colour.
+
+This rasteriser primarily handles individual ways. It is not a complete OSM
+multipolygon/relation/inner-ring implementation. Water and complex sites can be
+incomplete even though their relation records exist in the input XML. A robust
+successor should assemble relations and holes before rasterising.
+
+4. TURNING HEIGHTS INTO EDITABLE DARKRIDE VOXEL TERRAIN
+=====================================================
+We first made a 256 x 256 m central pilot from raster rows/columns [677:933].
+The volume is 64 m high, with voxelSize=1 m, in 32 x 32 x 32 voxel chunks.
+
+The elevation was not normalised to an arbitrary black-white range. We retained
+metres and used a fixed vertical datum offset:
+  heightInGrid = elevationMetres - 12
+  signedSample = clamp(round((voxelY - heightInGrid) * 32), -127, 127)
+
+Negative samples are below the surface; positive samples are above it.
+This is a vertically sampled implicit surface field, not a true Euclidean signed
+distance field on steep slopes. It works as the input for this height-derived
+terrain, but do not assume every sample is geometric distance to a wall.
+Each X/Z column is filled below the surface; the native terrain remains editable.
+
+Array ordering matters:
+  NumPy dense arrays have shape (z, y, x), with x varying fastest.
+  indexOf(x,y,z) = (z*32 + y)*32 + x.
+  Per chunk: 32^3 int8 distance bytes, then 32^3 uint8 material bytes.
+  That is 65,536 uncompressed bytes for a dense chunk, before zlib compression.
+
+The material IDs used were:
+  0 = Grass: green areas
+  2 = Rock: default grey urban placeholder ground
+  4 = Gravel: road/path placeholder
+  5 = Mud: recessed canal/river bed
+IDs 1,3,6,7 were not needed for our four-way classification.
+Layer names and defaults are viewer-version-specific: verify the target build.
+
+VERY IMPORTANT VERTICAL PLACEMENT:
+The Terrain entity was centred on its volume. At 64 m high its bottom is 32 m
+below its entity position. Therefore our world-height relation is:
+  worldY = terrainEntityCentreY + elevationMetres - 44
+where 44 = the 12 m base offset + the 32 m half-height.
+This explains the -44 offset in the building/rail generators. Do not casually
+change the terrain base offset without changing all other generated geometry.
+
+5. NATIVE .TERRAIN FILE LAYOUT USED HERE
+=======================================
+These generated files use existing DRKT versions 1 and 2, little-endian.
+The viewer source supports later versions too; do not invent their layout.
+
+Header: 28 bytes
+  char[4] magic = "DRKT"
+  uint32 version
+  int32 voxelCountX, voxelCountY, voxelCountZ
+  int32 chunkSize = 32
+  uint32 chunkCount
+Python packing: struct.pack('<4sIiiiii', ...)
+
+For each dense chunk in our version 1/2 files:
+  int32 chunkX, chunkY, chunkZ
+  uint8 kind = 1
+  uint32 compressedLength
+  compressedLength bytes of zlib-compressed distance bytes + material bytes
+Chunk header packing: struct.pack('<iiiBI', ...), i.e. 17 bytes.
+The central pilot has 8 * 2 * 8 = 128 dense chunks.
+
+Version 2 appends a paint map after the chunks:
+  uint32 width, height, texelsPerVoxel, compressedLength
+  zlib-compressed uint8 planes, shape (8, height, width), x fastest.
+The 8 planes are coverage/share data for material slots, not eight RGB images.
+The renderer's reader converts older share-style paint to newer coverage rules.
+
+Native reference locations in a Darkride source checkout:
+  libraries/terrain/src/terrain/TerrainFile.h and TerrainFile.cpp
+  libraries/terrain/src/terrain/Chunk.h and Voxel.h
+  libraries/terrain/src/terrain/Layers.cpp and PaintMap.h
+  libraries/entities-renderer/src/RenderableTerrainEntityItem.cpp
+Use the target build's reader as the final authority. Newer file versions can
+include adaptive chunk levels, layer stacks and separate PBR map references.
+
+6. TEXTURE DETAIL: WHAT FIXED THE PIXELLATED LOOK
+===============================================
+Terrain SHAPE resolution and surface PAINT resolution are separate controls.
+The pilot's geometry stayed at 1 m voxels. make-sharp-paint.py rebuilt the feature
+masks at 4 texels per metre: a 1024 x 1024 paint map over a 256 m pilot.
+That gave 25 cm paint texels and sharper road/grass/water boundaries without
+subdividing the entire terrain volume. Road and water line widths were scaled
+by four as well, keeping their intended width in metres.
+
+This high-resolution map selects tiled terrain materials. It is not a giant
+photorealistic colour texture projected across the whole mile. The materials
+provide their own repeating albedo and other surface maps.
+The inspected native default layer stack names these resources:
+  qrc:///terrain/materials/grass.jpg
+  qrc:///terrain/materials/rock.jpg
+  qrc:///terrain/materials/gravel.jpg
+  qrc:///terrain/materials/mud.jpg
+It also supplies corresponding -normal.jpg, -roughness.jpg, -occlusion.jpg and
+-height.jpg maps where available. These are viewer-bundled resources, not
+additional aerial imagery downloaded by the map scripts.
+
+Do not confuse blue in the guide with an installed blue water shader: the water
+mask selected a muddy BED below the surrounding ground. A separate water plane
+and shader were intentionally left for later.
+
+The saved central pilot has the sharper version 2 paint. The surrounding-mile
+generator writes version 1 files with 1 m material assignment; it does NOT
+automatically give every surrounding tile that same four-texel paint upgrade.
+
+7. CANALS, STEEP BANKS AND THE "WEBBED BRIDGES" PROBLEM
+======================================================
+The first attempt lowered places classified as water by 2 m. This left terrain
+ridges/webs where roads/bridges overpainted blue water in the guide, or where
+height data contained a raised feature across the channel.
+
+clear-canal-webs.py fixed the central pilot by:
+  1. Taking water from the unobscured high-resolution OSM water mask.
+  2. Reducing it to the 1 m grid using max over each 4 x 4 paint block.
+  3. Closing small gaps with a 3 x 3 binary morphological closing.
+  4. Computing an 11 x 11 minimum filter over nearby elevation samples.
+  5. Setting water cells to nearbyMinimum - 2 m.
+  6. Rebuilding the voxel chunks while preserving the sharp paint map.
+
+Only the water footprint is lowered. Surrounding ground is retained, producing
+steep industrial canal banks rather than broad, soft ramps. This is an artistic
+channel-bed correction, not measured bathymetry or a physical retaining wall.
+The full-mile generator applies the same mask closing and nearby-minimum rule.
+
+Bridge DECKS should be separate geometry above a clear channel. A generator
+that fills a column below one height cannot represent both a bridge deck and
+open water beneath it in that same column. The native voxel system can support
+volumetric editing, but our initial height-column recipe does not create arches.
+
+8. EXTENDING THE PILOT TO THE FULL MILE AND DEALING WITH SEAMS
+============================================================
+build-mile-tiles.py used these global pixel cut positions:
+  [0, 165, 421, 677, 933, 1189, 1445, 1610]
+That gives a 7 x 7 arrangement: 256 m interior tiles and 165 m outer strips.
+The existing central tile at index (3,3) was retained, so 48 new tiles were added.
+All tiles derive from the same full-size height/mask arrays and fixed datum.
+
+For a tile with raster origin x0,z0 and size width,depth, its entity centre was:
+  x = pilotCentreX + x0 + width/2 - 805
+  y = pilotCentreY
+  z = pilotCentreZ + z0 + depth/2 - 805
+  dimensions = {x:width, y:64, z:depth}; voxelSize = 1.
+
+We saw holes at some independently meshed tile boundaries. Matching placement
+alone does not guarantee meshing across two separate voxel entities. The saved
+prepare-seam-test.py is a LIMITED test, not proof all seams have been fixed:
+  it appends the first voxel column of tile 5-2 to tile 4-2;
+  changes the first tile width from 256 to 257 m;
+  shifts that tile centre +0.5 m in X, retaining its original west edge.
+That gives a one-column overlap using the neighbour's actual samples.
+Do not roll out arbitrary overlaps, stretch all tiles, or claim a universal weld.
+For production, consistently share a sample halo and verify coordinates, corner
+intersections, collision behaviour and later in-world edits on both sides.
+The prototype seam test addresses one selected boundary, not the entire mile.
+
+Performance: halving voxel size in every axis gives roughly eight times as many
+volume samples over the same area. Finer paint only increases a 2D map. Prefer
+sharp paint for material boundaries and local geometry refinement where shape
+needs it. Do not globally increase voxel density just to sharpen road colours.
+
+9. OSM BUILDINGS AND RAIL/VIADUCT BLOCKOUTS
+=========================================
+Buildings (build-building-blockout.py):
+  - Read closed OSM building ways, excluding roofs and building:part records.
+  - Align an oriented bounding rectangle to the longest footprint edge.
+  - Extrude a box from the sampled ground height, rather than reconstructing
+    every wall in the original footprint polygon.
+  - Use height when numeric; otherwise building:levels * 3.2 m; otherwise 10 m.
+  - Clamp prototype height to 3..100 m and reject unsuitable tiny/huge bounds.
+  - Group nearby boxes into static, collisionless GLB model assets by area.
+They establish massing and skyline. They are not Google photogrammetry, accurate
+facades, exact roofs, or a complete treatment of OSM building multipolygons.
+
+Rail/viaduct visual guide (build-rail-blockout.py):
+  - Read railway=rail ways; omit tunnel=yes/building_passage.
+  - Identify bridge=yes/viaduct nodes.
+  - Initially estimate deck height from ground, +7 m at bridge nodes or +0.5 m
+    elsewhere; these offsets are heuristic and caused abrupt rises/dips.
+  - Create grouped GLB beams/rails and raised deck strips, not detailed arches.
+
+The raw guide audit found estimated segment grades as high as about 67.84%:
+an artefact of simplistic elevation assignment, not a claim about the real line!
+prepare-smooth-rail.py uses a linear-programming L1 fit to the target node heights,
+constraining every connected mapped segment's absolute grade to at most 2%.
+This is a prototype consistency bound, not a certified railway design standard.
+
+trace-mainline.py follows plausible junction continuations by heading, resamples
+at approximately 5 m, smooths with a Gaussian filter and reduces control points.
+smooth-turntable-route.py similarly resamples a draft before smoothing, avoiding
+very close OSM nodes that can cause spline cusps. Smoothing can move the result
+away from mapped alignments: recheck bridge placement, clearances and turnouts.
+check-draft-spline.py samples centripetal Catmull-Rom interpolation to estimate
+grade and horizontal radius. One saved draft audit reports 76 controls, about
+1860.5 m length, 0.25% maximum sampled grade and 171.82 m minimum sampled radius.
+Those numbers describe that draft only, not every installed rail or a final route.
+
+The temporary rail GUIDE geometry is not our final standard-gauge train track.
+The later working Mallard system uses fixed 1.435 m inside-face gauge, a separate
+profile swept along the actual driving curve, and separate followers for the
+locomotive, tender, front bogie and carriage bogies. Do not resize final rails
+using the early blockout beam offsets. Fit rolling stock uniformly to the gauge.
+The final visible rails are baked models: path-node edits require a rail rebuild.
+Do not describe the whole mapped Manchester railway network as operational.
+
+10. PUTTING THE CONTENT IN A SHARED DARKRIDE DOMAIN
+=================================================
+The generators make asset files offline. Existing JavaScript installers uploaded
+bytes with Assets.putAsset and created persistent DOMAIN entities referencing ATP.
+For example, conceptually (choose NEW names/IDs/placement for your own world):
+  Assets.putAsset({data:terrainArrayBuffer,path:'/your-map/tile.terrain'},callback)
+  Entities.addEntity({type:'Terrain',name:'Your map tile',position:centre,
+      dimensions:{x:256,y:64,z:256},voxelSize:1,
+      terrainURL:'atp:/your-map/tile.terrain',collisionless:false,dynamic:false},
+      'domain')
+
+Updating an existing tile changes its terrainURL and increments terrainVersion.
+Use unique/versioned ATP paths and guarded installers to avoid stale caches,
+duplicate terrain or accidentally overwriting someone else's edits. Verify the
+target entity before changing it. Keep raw data, generators and known-good assets.
+The original world was placed relative to an existing train track; its coordinates
+and entity IDs are specific to Dan's domain and must not be copied blindly.
+
+Terrain and building assets are persistent world content, not client-only preview
+overlays. Native train motion uses a Track entity and the domain physics server.
+ATP entity-server scripts supply the additional train behaviour.
+One relevant discovery: Entity Script Server subscribes to scripted entities and
+their ancestors/descendants, not arbitrary entities mentioned by trackID. A small
+server script on our Track made its live trainSpeed/trainTime available to the
+Mallard wheel scripts. Animation then followed actual physics speed rather than
+noisy differences between replicated world positions. That is a separate train
+runtime issue, not a requirement for static terrain generation.
+
+11. HOW TO REPRODUCE THE TERRAIN ASSET RECIPE
+===========================================
+The accompanying optional source kit puts inputs and scripts in one folder,
+because the original scripts use Path(__file__).parent for their data paths.
+Python dependencies used: numpy, Pillow, scipy; requests for acquisition;
+networkx for tracing a draft rail graph. Native struct, zlib, json and XML parsing
+come from Python. pyproj/rasterio/GDAL are suggested improvements, not libraries
+used by the original generators.
+
+With the supplied cached GeoTIFF and OSM XML present, run in this order:
+  python make-map-preview.py
+  python make-terrain-test.py
+  python make-sharp-paint.py
+  python clear-canal-webs.py
+  python build-mile-tiles.py
+
+These produce files locally. They DO NOT automatically install content into a
+new domain. Some also write example installer .js files containing Dan's original
+entity IDs. Treat those generated installers as historical examples only; adapt
+and review their IDs, guards, ATP namespace and placement before running them.
+
+Optional separate blockout stages:
+  python build-building-blockout.py
+  python build-rail-blockout.py
+  python audit-rail-route.py
+  python prepare-smooth-rail.py
+  python trace-mainline.py
+  python check-draft-spline.py mainline-test-route.json
+
+Never assume a new crop has the same raster dimensions, heights, valid coverage,
+material palette or coordinate transform. Generalise the hard-coded prototype
+constants before generating a different area. Mask/replace NoData properly.
+
+12. SUGGESTED BRIEF FOR CAITLYN'S AI
+==================================
+"Use this Castlefield prototype as a reference for creating native Darkride
+Terrain assets from real elevation data and OSM feature masks. Keep heights in
+metres, reproject both sources to one CRS, retain the source geotransform and
+one vertical datum, and create material masks independently of geometry density.
+Start with a small pilot. Recess continuous water beds and create bridge decks
+as separate structures. Test a shared boundary before tiling the whole area.
+Use mapped railways as alignment evidence, then fit smooth heights/curves and
+validate them. Preserve attribution and backups. Do not modify the viewer or
+reuse Dan's domain entity IDs. Distinguish measured source data from artistic
+assumptions and installed content from uninstalled drafts."
+
+END OF HANDOFF

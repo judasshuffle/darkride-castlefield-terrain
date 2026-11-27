@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.tif
+*.xml
+*.terrain
+*.zip
+mile-tiles/
+buildings/
+rail-blockout/
+install-*.js

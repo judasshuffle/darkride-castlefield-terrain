@@ -1,0 +1,8 @@
+{
+  "points": 76,
+  "samples": 968,
+  "length_metres": 1860.5,
+  "max_gradient_percent": 0.25,
+  "smallest_sampled_radius_metres": 171.82,
+  "note": "Numerical first-pass only; interpolation may deviate slightly from the running viewer."
+}
